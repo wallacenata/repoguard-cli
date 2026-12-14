@@ -41,16 +41,33 @@ def salvar_markdown(
     if not alertas:
         linhas.append("Nenhum alerta encontrado.")
     else:
-        linhas.extend(
-            [
-                "| Arquivo | Linha | Padrão |",
-                "| --- | ---: | --- |",
-            ]
-        )
+        tem_valor_mascarado = any("valor_mascarado" in alerta for alerta in alertas)
+        if tem_valor_mascarado:
+            linhas.extend(
+                [
+                    "| Arquivo | Linha | Padrão | Valor mascarado |",
+                    "| --- | ---: | --- | --- |",
+                ]
+            )
+        else:
+            linhas.extend(
+                [
+                    "| Arquivo | Linha | Padrão |",
+                    "| --- | ---: | --- |",
+                ]
+            )
+
         for alerta in alertas:
             arquivo = str(alerta["arquivo"]).replace("|", "\\|")
             padrao = str(alerta["padrao"]).replace("|", "\\|")
-            linhas.append(f"| `{arquivo}` | {alerta['linha']} | `{padrao}` |")
+            if tem_valor_mascarado:
+                valor = str(alerta.get("valor_mascarado", "-")).replace("|", "\\|")
+                valor_celula = f"`{valor}`" if valor != "-" else "-"
+                linhas.append(
+                    f"| `{arquivo}` | {alerta['linha']} | `{padrao}` | {valor_celula} |"
+                )
+            else:
+                linhas.append(f"| `{arquivo}` | {alerta['linha']} | `{padrao}` |")
 
     caminho_saida.write_text("\n".join(linhas) + "\n", encoding="utf-8")
 

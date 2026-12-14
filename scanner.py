@@ -4,6 +4,7 @@ import re
 import sys
 from typing import Any
 
+from docker_checks import analisar_linha_dockerfile, eh_dockerfile
 from reporter import salvar_relatorio
 
 PASTAS_IGNORADAS = {".git", "__pycache__", ".venv", "node_modules"}
@@ -23,15 +24,50 @@ PADROES_SUSPEITOS: dict[str, re.Pattern[str]] = {
     },
 }
 
+REGEX_VALOR_ATRIBUIDO = re.compile(r"""^\w*\s*[:=]\s*["']?([^\s"']+)""")
+
+
+def mask_secret(valor: str) -> str:
+    """Oculta parcialmente um segredo, mantendo apenas os 4 primeiros e 4 últimos caracteres."""
+    texto = valor.strip()
+    if len(texto) <= 8:
+        return "****"
+    return f"{texto[:4]}****{texto[-4:]}"
+
+
+def extrair_valor_sensivel(linha: str, nome_padrao: str, match: re.Match[str]) -> str:
+    """Extrai o valor sensível associado ao padrão encontrado para mascaramento."""
+    if nome_padrao in PREFIXOS_CHAVE:
+        return match.group(0)
+
+    atribuicao = REGEX_VALOR_ATRIBUIDO.match(linha[match.end() :])
+    if atribuicao:
+        return atribuicao.group(1)
+
+    return match.group(0)
+
 
 def analisar_arquivo(caminho: Path) -> tuple[bool, list[dict[str, Any]]]:
     """Lê um arquivo de texto e retorna (foi_lido, lista_de_alertas)."""
     alertas: list[dict[str, Any]] = []
+    verificar_dockerfile = eh_dockerfile(caminho)
     try:
         with caminho.open("r", encoding="utf-8") as arquivo:
             for numero_linha, linha in enumerate(arquivo, start=1):
                 for nome_padrao, regex in PADROES_SUSPEITOS.items():
-                    if regex.search(linha):
+                    match = regex.search(linha)
+                    if match:
+                        valor_sensivel = extrair_valor_sensivel(linha, nome_padrao, match)
+                        alertas.append(
+                            {
+                                "arquivo": str(caminho),
+                                "linha": numero_linha,
+                                "padrao": nome_padrao,
+                                "valor_mascarado": mask_secret(valor_sensivel),
+                            }
+                        )
+                if verificar_dockerfile:
+                    for nome_padrao in analisar_linha_dockerfile(linha):
                         alertas.append(
                             {
                                 "arquivo": str(caminho),
@@ -67,9 +103,14 @@ def parse_args() -> argparse.Namespace:
 def exibir_resultado(alertas: list[dict[str, Any]], arquivos_analisados: int) -> None:
     """Imprime no terminal os alertas encontrados e o resumo da varredura."""
     for alerta in alertas:
+        detalhe = (
+            f" ({alerta['valor_mascarado']})"
+            if "valor_mascarado" in alerta
+            else ""
+        )
         print(
             f"[ALERTA] {alerta['arquivo']} (linha {alerta['linha']}): "
-            f"padrão '{alerta['padrao']}'"
+            f"padrão '{alerta['padrao']}'{detalhe}"
         )
 
     print("\n--- Resumo da Varredura ---")
